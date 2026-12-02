@@ -138,16 +138,18 @@
       const fen = game.fen().split(' ')[0];
       const rows = fen.split('/');
       const files = 'abcdefgh';
-      const isFlipped = myColor === 'b';   // flip the board for Black
+      const isFlipped = myColor === 'b';
 
       for (let r = 0; r < 8; r++) {
-        // When flipped, we want rank 1 at the top of the screen
-        const rankIndex = isFlipped ? r : 7 - r;
+        // Correct mapping:
+        // White: top of screen = rank 8 (rows[0])
+        // Black: top of screen = rank 1 (rows[7])
+        const rankIndex = isFlipped ? (7 - r) : r;
         let row = rows[rankIndex].replace(/\d/g, d => ' '.repeat(+d));
 
         for (let f = 0; f < 8; f++) {
-          const fileIndex = isFlipped ? 7 - f : f;   // also reverse files
-          const square = files[fileIndex] + (isFlipped ? r + 1 : 8 - r);
+          const fileIndex = isFlipped ? (7 - f) : f;
+          const square = files[fileIndex] + (isFlipped ? (r + 1) : (8 - r));
 
           const sq = document.createElement('div');
           const isLight = (r + f) % 2 === 0;
@@ -166,7 +168,6 @@
             sq.classList.add('last');
           }
 
-          // show legal moves
           if (selected) {
             const moves = game.moves({ square: selected, verbose: true });
             if (moves.some(m => m.to === square)) sq.classList.add('legal');
@@ -178,173 +179,3 @@
       }
 
       updateStatus();
-    }
-
-    function updateStatus() {
-      if (game.game_over()) {
-        if (game.in_checkmate()) {
-          statusEl.textContent = game.turn() === 'w' ? 'black wins by checkmate' : 'white wins by checkmate';
-        } else {
-          statusEl.textContent = 'draw';
-        }
-        return;
-      }
-
-      if (!conn || !conn.open) {
-        statusEl.textContent = isHost ? 'waiting for opponent...' : (myColor ? 'connecting...' : 'ready');
-        return;
-      }
-
-      const turn = game.turn() === 'w' ? 'white' : 'black';
-      if (myColor === game.turn()) {
-        statusEl.textContent = `your turn (${turn})`;
-      } else {
-        statusEl.textContent = `opponent's turn (${turn})`;
-      }
-    }
-
-    // ---------- interaction ----------
-    function onSquareClick(square) {
-      if (!conn || !conn.open) return;
-      if (myColor !== game.turn()) return;          // not your turn
-
-      if (selected) {
-        // try to move
-        const move = game.move({ from: selected, to: square, promotion: 'q' });
-        if (move) {
-          lastMove = { from: selected, to: square };
-          selected = null;
-          render();
-          // send to peer
-          conn.send({ type: 'move', from: move.from, to: move.to, promotion: move.promotion });
-        } else {
-          // reselect if same color piece
-          const piece = game.get(square);
-          if (piece && piece.color === myColor) {
-            selected = square;
-          } else {
-            selected = null;
-          }
-          render();
-        }
-      } else {
-        const piece = game.get(square);
-        if (piece && piece.color === myColor) {
-          selected = square;
-          render();
-        }
-      }
-    }
-
-    // ---------- networking ----------
-    function start() {
-      const params = new URLSearchParams(location.search);
-      const room = params.get('room');
-
-      peer = new Peer({
-        debug: 1,
-        config: {
-          iceServers: [
-            { urls: 'stun:stun.l.google.com:19302' },
-            { urls: 'stun:global.stun.twilio.com:3478' }
-          ]
-        }
-      });
-
-      peer.on('open', id => {
-        myPeerId = id;
-        roomIdEl.textContent = id;
-        roomBox.style.display = 'block';
-
-        if (room) {
-          // guest joining via URL
-          isHost = false;
-          myColor = 'b';
-          statusEl.textContent = 'joining room...';
-          infoEl.textContent = 'you will be black';
-          conn = peer.connect(room, { reliable: true });
-          setupConn(conn);
-        } else {
-          // host
-          isHost = true;
-          myColor = 'w';
-          const base = location.origin + location.pathname.replace(/\/$/, '');
-          const link = base + (base.includes('?') ? '&' : '?') + 'room=' + id;
-          shareLink.textContent = link;
-          statusEl.textContent = 'share the link (or room id) and wait...';
-          infoEl.textContent = 'you are white';
-        }
-      });
-
-      peer.on('connection', c => {
-        if (conn) {
-          c.close();
-          return;
-        }
-        conn = c;
-        setupConn(conn);
-        statusEl.textContent = 'opponent connected — you are white';
-        infoEl.textContent = 'you are white • opponent is black';
-        render();
-      });
-
-      peer.on('error', err => {
-        console.error(err);
-        statusEl.textContent = 'peer error: ' + (err.type || err);
-      });
-    }
-
-    function setupConn(c) {
-      c.on('open', () => {
-        if (!isHost) {
-          statusEl.textContent = 'connected — you are black';
-          infoEl.textContent = 'you are black • opponent is white';
-        }
-        render();
-      });
-
-      c.on('data', data => {
-        if (data.type === 'move') {
-          const move = game.move({ from: data.from, to: data.to, promotion: data.promotion || 'q' });
-          if (move) {
-            lastMove = { from: data.from, to: data.to };
-            selected = null;
-            render();
-          }
-        }
-      });
-
-      c.on('close', () => {
-        statusEl.textContent = 'opponent disconnected';
-        conn = null;
-        render();
-      });
-
-      c.on('error', err => {
-        console.error('conn error', err);
-        statusEl.textContent = 'connection error';
-      });
-    }
-
-    function manualJoin() {
-      const id = document.getElementById('joinInput').value.trim();
-      if (!id || !peer) return;
-      if (conn) return;
-      isHost = false;
-      myColor = 'b';
-      statusEl.textContent = 'joining...';
-      infoEl.textContent = 'you will be black';
-      conn = peer.connect(id, { reliable: true });
-      setupConn(conn);
-    }
-
-    // boot
-    if (typeof Chess === 'undefined') {
-      statusEl.textContent = 'failed to load chess.js — check network';
-    } else {
-      render();
-      start();
-    }
-  </script>
-</body>
-</html>
