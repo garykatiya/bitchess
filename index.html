@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>bitchess</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #0a0a0a;
+      color: #00cc00;
+      font-family: 'Courier New', Courier, monospace;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 20px;
+      line-height: 1.4;
+    }
+    h1 {
+      font-size: 1.6rem;
+      margin-bottom: 8px;
+      letter-spacing: 2px;
+    }
+    .status {
+      font-size: 0.9rem;
+      margin-bottom: 16px;
+      opacity: 0.85;
+      text-align: center;
+      max-width: 480px;
+    }
+    #board {
+      display: grid;
+      grid-template-columns: repeat(8, 1fr);
+      width: min(90vw, 420px);
+      border: 2px solid #00cc00;
+      user-select: none;
+    }
+    .sq {
+      aspect-ratio: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: clamp(1.6rem, 5vw, 2.4rem);
+      cursor: pointer;
+      position: relative;
+    }
+    .light { background: #111; }
+    .dark  { background: #1a1a1a; }
+    .selected { outline: 2px solid #00ff00; outline-offset: -2px; background: #003300 !important; }
+    .legal   { box-shadow: inset 0 0 0 3px #00aa00; }
+    .last    { background: #002200 !important; }
+    .info {
+      margin-top: 18px;
+      font-size: 0.85rem;
+      text-align: center;
+      opacity: 0.8;
+      max-width: 420px;
+    }
+    .link {
+      color: #00ff88;
+      word-break: break-all;
+      cursor: pointer;
+      text-decoration: underline;
+      font-size: 0.8rem;
+    }
+    .btn {
+      background: transparent;
+      border: 1px solid #00cc00;
+      color: #00cc00;
+      padding: 6px 14px;
+      font-family: inherit;
+      font-size: 0.9rem;
+      cursor: pointer;
+      margin: 8px 4px 0;
+    }
+    .btn:hover { background: #003300; }
+    #roomBox { display: none; margin-top: 12px; text-align: center; }
+    input {
+      background: #111;
+      border: 1px solid #00cc00;
+      color: #00cc00;
+      font-family: inherit;
+      padding: 6px 10px;
+      width: 180px;
+      margin-top: 8px;
+    }
+  </style>
+</head>
+<body>
+  <h1>bitchess</h1>
+  <div class="status" id="status">loading...</div>
+
+  <div id="board"></div>
+
+  <div class="info" id="info"></div>
+  <div id="roomBox">
+    <div>your room id:</div>
+    <div class="link" id="roomId" style="font-size:1.1rem;margin:6px 0;"></div>
+    <div>share this full link:</div>
+    <div class="link" id="shareLink" onclick="navigator.clipboard.writeText(this.textContent)"></div>
+    <button class="btn" onclick="navigator.clipboard.writeText(document.getElementById('shareLink').textContent)">copy link</button>
+    <div style="margin-top:16px;opacity:0.7">or paste a room id to join:</div>
+    <input id="joinInput" placeholder="paste room id here" />
+    <br>
+    <button class="btn" onclick="manualJoin()">join</button>
+  </div>
+
+  <script>
+    // ---------- state ----------
+    const game = new Chess();
+    let peer = null;
+    let conn = null;
+    let isHost = false;
+    let myColor = null;          // 'w' or 'b'
+    let selected = null;
+    let lastMove = null;
+    let myPeerId = null;
+
+    const boardEl = document.getElementById('board');
+    const statusEl = document.getElementById('status');
+    const infoEl = document.getElementById('info');
+    const roomBox = document.getElementById('roomBox');
+    const shareLink = document.getElementById('shareLink');
+    const roomIdEl = document.getElementById('roomId');
+
+    // Unicode pieces
+    const pieces = {
+      wK: '♔', wQ: '♕', wR: '♖', wB: '♗', wN: '♘', wP: '♙',
+      bK: '♚', bQ: '♛', bR: '♜', bB: '♝', bN: '♞', bP: '♟'
+    };
+
+    // ---------- board rendering ----------
+    function render() {
+      boardEl.innerHTML = '';
+      const fen = game.fen().split(' ')[0];
+      const rows = fen.split('/');
+      const files = 'abcdefgh';
+
+      for (let r = 0; r < 8; r++) {
+        let row = rows[r].replace(/\d/g, d => ' '.repeat(+d));
+        for (let f = 0; f < 8; f++) {
+          const sq = document.createElement('div');
+          const square = files[f] + (8 - r);
+          const isLight = (r + f) % 2 === 0;
+          sq.className = `sq ${isLight ? 'light' : 'dark'}`;
+          sq.dataset.square = square;
+
+          const piece = row[f];
+          if (piece !== ' ') {
+            const color = piece === piece.toUpperCase() ? 'w' : 'b';
+            const type = piece.toUpperCase();
+            sq.textContent = pieces[color + type];
+          }
+
+          if (selected === square) sq.classList.add('selected');
+          if (lastMove && (lastMove.from === square || lastMove.to === square)) {
+            sq.classList.add('last');
+          }
+
+          // show legal moves
+          if (selected) {
+            const moves = game.moves({ square: selected, verbose: true });
+            if (moves.some(m => m.to === square)) sq.classList.add('legal');
+          }
+
+          sq.onclick = () => onSquareClick(square);
+          boardEl.appendChild(sq);
+        }
+      }
+
+      updateStatus();
+    }
+
+    function updateStatus() {
+      if (game.game_over()) {
+        if (game.in_checkmate()) {
+          statusEl.textContent = game.turn() === 'w' ? 'black wins by checkmate' : 'white wins by checkmate';
+        } else {
+          statusEl.textContent = 'draw';
+        }
+        return;
+      }
+
+      if (!conn || !conn.open) {
+        statusEl.textContent = isHost ? 'waiting for opponent...' : (myColor ? 'connecting...' : 'ready');
+        return;
+      }
+
+      const turn = game.turn() === 'w' ? 'white' : 'black';
+      if (myColor === game.turn()) {
+        statusEl.textContent = `your turn (${turn})`;
+      } else {
+        statusEl.textContent = `opponent's turn (${turn})`;
+      }
+    }
+
+    // ---------- interaction ----------
+    function onSquareClick(square) {
+      if (!conn || !conn.open) return;
+      if (myColor !== game.turn()) return;          // not your turn
+
+      if (selected) {
+        // try to move
+        const move = game.move({ from: selected, to: square, promotion: 'q' });
+        if (move) {
+          lastMove = { from: selected, to: square };
+          selected = null;
+          render();
+          // send to peer
+          conn.send({ type: 'move', from: move.from, to: move.to, promotion: move.promotion });
+        } else {
+          // reselect if same color piece
+          const piece = game.get(square);
+          if (piece && piece.color === myColor) {
+            selected = square;
+          } else {
+            selected = null;
+          }
+          render();
+        }
+      } else {
+        const piece = game.get(square);
+        if (piece && piece.color === myColor) {
+          selected = square;
+          render();
+        }
+      }
+    }
+
+    // ---------- networking ----------
+    function start() {
+      const params = new URLSearchParams(location.search);
+      const room = params.get('room');
+
+      peer = new Peer({
+        debug: 1,
+        config: {
+          iceServers: [
+            { urls: 'stun:stun.l.google.com:19302' },
+            { urls: 'stun:global.stun.twilio.com:3478' }
+          ]
+        }
+      });
+
+      peer.on('open', id => {
+        myPeerId = id;
+        roomIdEl.textContent = id;
+        roomBox.style.display = 'block';
+
+        if (room) {
+          // guest joining via URL
+          isHost = false;
+          myColor = 'b';
+          statusEl.textContent = 'joining room...';
+          infoEl.textContent = 'you will be black';
+          conn = peer.connect(room, { reliable: true });
+          setupConn(conn);
+        } else {
+          // host
+          isHost = true;
+          myColor = 'w';
+          const base = location.origin + location.pathname.replace(/\/$/, '');
+          const link = base + (base.includes('?') ? '&' : '?') + 'room=' + id;
+          shareLink.textContent = link;
+          statusEl.textContent = 'share the link (or room id) and wait...';
+          infoEl.textContent = 'you are white';
+        }
+      });
+
+      peer.on('connection', c => {
+        if (conn) {
+          c.close();
+          return;
+        }
+        conn = c;
+        setupConn(conn);
+        statusEl.textContent = 'opponent connected — you are white';
+        infoEl.textContent = 'you are white • opponent is black';
+        render();
+      });
+
+      peer.on('error', err => {
+        console.error(err);
+        statusEl.textContent = 'peer error: ' + (err.type || err);
+      });
+    }
+
+    function setupConn(c) {
+      c.on('open', () => {
+        if (!isHost) {
+          statusEl.textContent = 'connected — you are black';
+          infoEl.textContent = 'you are black • opponent is white';
+        }
+        render();
+      });
+
+      c.on('data', data => {
+        if (data.type === 'move') {
+          const move = game.move({ from: data.from, to: data.to, promotion: data.promotion || 'q' });
+          if (move) {
+            lastMove = { from: data.from, to: data.to };
+            selected = null;
+            render();
+          }
+        }
+      });
+
+      c.on('close', () => {
+        statusEl.textContent = 'opponent disconnected';
+        conn = null;
+        render();
+      });
+
+      c.on('error', err => {
+        console.error('conn error', err);
+        statusEl.textContent = 'connection error';
+      });
+    }
+
+    function manualJoin() {
+      const id = document.getElementById('joinInput').value.trim();
+      if (!id || !peer) return;
+      if (conn) return;
+      isHost = false;
+      myColor = 'b';
+      statusEl.textContent = 'joining...';
+      infoEl.textContent = 'you will be black';
+      conn = peer.connect(id, { reliable: true });
+      setupConn(conn);
+    }
+
+    // boot
+    if (typeof Chess === 'undefined') {
+      statusEl.textContent = 'failed to load chess.js — check network';
+    } else {
+      render();
+      start();
+    }
+  </script>
+</body>
+</html>
