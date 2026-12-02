@@ -138,17 +138,23 @@
       const fen = game.fen().split(' ')[0];
       const rows = fen.split('/');
       const files = 'abcdefgh';
+      const isFlipped = myColor === 'b';   // flip the board for Black
 
       for (let r = 0; r < 8; r++) {
-        let row = rows[r].replace(/\d/g, d => ' '.repeat(+d));
+        // When flipped, we want rank 1 at the top of the screen
+        const rankIndex = isFlipped ? r : 7 - r;
+        let row = rows[rankIndex].replace(/\d/g, d => ' '.repeat(+d));
+
         for (let f = 0; f < 8; f++) {
+          const fileIndex = isFlipped ? 7 - f : f;   // also reverse files
+          const square = files[fileIndex] + (isFlipped ? r + 1 : 8 - r);
+
           const sq = document.createElement('div');
-          const square = files[f] + (8 - r);
           const isLight = (r + f) % 2 === 0;
           sq.className = `sq ${isLight ? 'light' : 'dark'}`;
           sq.dataset.square = square;
 
-          const piece = row[f];
+          const piece = row[fileIndex];
           if (piece !== ' ') {
             const color = piece === piece.toUpperCase() ? 'w' : 'b';
             const type = piece.toUpperCase();
