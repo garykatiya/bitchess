@@ -45,7 +45,6 @@
       justify-content: center;
       font-size: clamp(1.6rem, 5vw, 2.4rem);
       cursor: pointer;
-      position: relative;
     }
     .light { background: #111; }
     .dark  { background: #1a1a1a; }
@@ -91,7 +90,7 @@
 </head>
 <body>
   <h1>bitchess</h1>
-  <div class="status" id="status">loading...</div>
+  <div class="status" id="status">starting...</div>
 
   <div id="board"></div>
 
@@ -109,15 +108,13 @@
   </div>
 
   <script>
-    // ---------- state ----------
     const game = new Chess();
     let peer = null;
     let conn = null;
     let isHost = false;
-    let myColor = null;          // 'w' or 'b'
+    let myColor = null;
     let selected = null;
     let lastMove = null;
-    let myPeerId = null;
 
     const boardEl = document.getElementById('board');
     const statusEl = document.getElementById('status');
@@ -126,13 +123,11 @@
     const shareLink = document.getElementById('shareLink');
     const roomIdEl = document.getElementById('roomId');
 
-    // Unicode pieces
     const pieces = {
       wK: '♔', wQ: '♕', wR: '♖', wB: '♗', wN: '♘', wP: '♙',
       bK: '♚', bQ: '♛', bR: '♜', bB: '♝', bN: '♞', bP: '♟'
     };
 
-    // ---------- board rendering ----------
     function render() {
       boardEl.innerHTML = '';
       const fen = game.fen().split(' ')[0];
@@ -141,9 +136,6 @@
       const isFlipped = myColor === 'b';
 
       for (let r = 0; r < 8; r++) {
-        // Correct mapping:
-        // White: top of screen = rank 8 (rows[0])
-        // Black: top of screen = rank 1 (rows[7])
         const rankIndex = isFlipped ? (7 - r) : r;
         let row = rows[rankIndex].replace(/\d/g, d => ' '.repeat(+d));
 
@@ -177,5 +169,72 @@
           boardEl.appendChild(sq);
         }
       }
-
       updateStatus();
+    }
+
+    function updateStatus() {
+      if (game.game_over()) {
+        if (game.in_checkmate()) {
+          statusEl.textContent = game.turn() === 'w' ? 'black wins by checkmate' : 'white wins by checkmate';
+        } else {
+          statusEl.textContent = 'draw';
+        }
+        return;
+      }
+
+      if (!conn || !conn.open) {
+        if (isHost) statusEl.textContent = 'waiting for opponent...';
+        else if (myColor) statusEl.textContent = 'connecting to opponent...';
+        else statusEl.textContent = 'ready';
+        return;
+      }
+
+      const turn = game.turn() === 'w' ? 'white' : 'black';
+      statusEl.textContent = (myColor === game.turn())
+        ? `your turn (${turn})`
+        : `opponent's turn (${turn})`;
+    }
+
+    function onSquareClick(square) {
+      if (!conn || !conn.open) return;
+      if (myColor !== game.turn()) return;
+
+      if (selected) {
+        const move = game.move({ from: selected, to: square, promotion: 'q' });
+        if (move) {
+          lastMove = { from: selected, to: square };
+          selected = null;
+          render();
+          conn.send({ type: 'move', from: move.from, to: move.to, promotion: move.promotion });
+        } else {
+          const piece = game.get(square);
+          selected = (piece && piece.color === myColor) ? square : null;
+          render();
+        }
+      } else {
+        const piece = game.get(square);
+        if (piece && piece.color === myColor) {
+          selected = square;
+          render();
+        }
+      }
+    }
+
+    function start() {
+      statusEl.textContent = 'connecting to peer server...';
+
+      const params = new URLSearchParams(location.search);
+      const room = params.get('room');
+
+      peer = new Peer({
+        debug: 2,
+        config: {
+          iceServers: [
+            { urls: 'stun:stun.l.google.com:19302' },
+            { urls: 'stun:global.stun.twilio.com:3478' }
+          ]
+        }
+      });
+
+      peer.on('open', id => {
+        roomIdEl.textContent = id;
